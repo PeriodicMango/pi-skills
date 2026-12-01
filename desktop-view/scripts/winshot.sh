@@ -7,8 +7,10 @@
 #
 # Usage:
 #   winshot.sh list                                    what windows are open (text only)
-#   winshot.sh screen                                  virtual desktop, monitors, DPI awareness
-#   winshot.sh shot <title-substring> [out.png] [pad]  capture one window
+#   winshot.sh screen                                  virtual desktop, monitors, DPI, coordinate space
+#   winshot.sh shot <title-substring> [out.png] [pad] [--virtualized]
+#                                                      capture one window (full pixels, DPI correct)
+#   --virtualized keeps the legacy DPI-unaware coordinate space for targets like Rainmeter.
 #
 # Configuration, first hit per key wins: environment variables, then $WIN_CONFIG, then
 # ${XDG_CONFIG_HOME:-~/.config}/pi-desktop-view/config, then ./config next to this script.
@@ -18,7 +20,8 @@
 # filesystem exposes the Windows drive (WSL does; Git Bash or Cygwin would too), with
 # PowerShell 5.1+ reachable from it.
 #
-# Exit codes: 0 ok | 1 configuration, usage, or precondition problem | 2 remote capture failed
+# Exit codes: 0 ok full image | 1 configuration, usage, or precondition problem |
+#             2 remote capture failed | 3 image is partial (TRUNCATED line says what is missing)
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -143,23 +146,43 @@ case "$cmd" in
     ;;
 
   shot)
-    sub="${1:-}"; out="${2:-winshot.png}"; pad="${3:-0}"
+    sub=""; out="winshot.png"; pad="0"; extra=""
+    for a in "$@"; do
+      case "$a" in
+        --virtualized) extra="$extra -Virtualized" ;;
+        *)
+          if   [ -z "$sub" ]; then sub="$a"
+          elif [ "$out" = "winshot.png" ]; then out="$a"
+          else pad="$a"; fi ;;
+      esac
+    done
     [ -n "$sub" ] || usage 1
     case "$pad" in ''|*[!0-9]*) die "pad must be a non-negative integer, got '$pad'" ;; esac
     ensure_uploaded
     rsh "rm -f '$SHELL_PNG'" >/dev/null 2>&1 || true
-    out_remote="$(run_ps "-Title '$sub' -Out '$REMOTE_PNG' -Pad $pad")"
+    out_remote="$(run_ps "-Title '$sub' -Out '$REMOTE_PNG' -Pad $pad$extra")"
     printf '%s\n' "$out_remote"
+
+    # Three outcomes worth telling apart. A full capture has SAVED and nothing else. A partial
+    # one still saved a PNG, but said TRUNCATED, and the caller must not treat it as complete.
+    # A capture that drew nothing has no PNG at all.
     case "$out_remote" in
-      *"SAVED|"*) ;;
-      *) die 2 "remote capture did not report a saved file (see output above)" ;;
+      *"SAVED|"*)
+        if ! rsh "cat '$SHELL_PNG'" > "$out" 2>/dev/null || [ ! -s "$out" ]; then
+          rm -f "$out"
+          die 2 "could not pull $SHELL_PNG (remote said it saved it, so the path mapping is probably off)"
+        fi
+        echo "wrote $out ($(wc -c < "$out") bytes)"
+        rsh "rm -f '$SHELL_PNG'" >/dev/null 2>&1 || true
+        case "$out_remote" in
+          *"TRUNCATED|"*)
+            echo "winshot: PARTIAL image - the TRUNCATED line above says which part of the window is missing" >&2
+            exit 3 ;;
+        esac
+        ;;
+      *)
+        die 2 "remote capture did not report a saved file (see output above)" ;;
     esac
-    if ! rsh "cat '$SHELL_PNG'" > "$out" 2>/dev/null || [ ! -s "$out" ]; then
-      rm -f "$out"
-      die 2 "could not pull $SHELL_PNG (remote said it saved it, so the path mapping is probably off)"
-    fi
-    echo "wrote $out ($(wc -c < "$out") bytes)"
-    rsh "rm -f '$SHELL_PNG'" >/dev/null 2>&1 || true
     ;;
 
   *) die "unknown command '$cmd' (list | screen | shot)" ;;

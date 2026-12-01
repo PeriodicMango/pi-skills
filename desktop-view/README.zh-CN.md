@@ -78,15 +78,30 @@ $EDITOR ~/.config/pi-desktop-view/config
 ## 用法
 
 ```
-winshot.sh list                                     # 打开的窗口，纯文本
-winshot.sh screen                                   # 显示器信息 + 查询进程的 DPI 感知级别
-winshot.sh shot <title-substring> [out.png] [pad]   # 抓取一个窗口
+winshot.sh list                                            # 打开的窗口，纯文本
+winshot.sh screen                                          # 显示器、DPI、坐标空间
+winshot.sh shot <title-substring> [out.png] [pad] [--virtualized]   # 抓取一个窗口
 ```
 
-退出码：`0` 正常，`1` 配置/用法问题，`2` 对端抓取失败。
+退出码：`0` 完整图像，`1` 配置/用法问题，`2` 对端抓取失败，`3` 只拿到部分图像。
 
-在比较来自两个不同程序的坐标之前，先跑一次 `screen`。DPI 不感知的进程看到的是虚拟化坐标空间，
-per-monitor 感知的进程看到的是物理像素，所以同一批窗口在不同提问者那里会得到不同的数字。
+抓取默认是 per-monitor DPI 感知 v2，所以 `list`、`RECT`、`SIZE` 里的坐标都是物理像素，缩放显示上
+也不会再被切掉。`screen` 的 `CAPTURE|...|coords=...` 一行会说明实际拿到的级别。
+
+`--virtualized` 回到 DPI 不感知的旧坐标空间，用于要和另一个不感知的程序对齐数字的场合，
+比如 Rainmeter：`.ini` 里写皮肤 409 px 宽，`--virtualized` 抓出来就是 409，默认模式报的是它在
+150% 屏上实际占的 614。别拿它对浏览器或终端用，那类窗口在这个模式下会被切。
+
+图像尺寸不是假设出来的：先按测到的窗口大小多留 64 px 分配位图、填成哨兵色，`PrintWindow` 之后
+测实际画了多少。内容顶到边上就说明位图小了，翻倍重试（最多三次），最后按 DWM 可见框裁剪再校验一遍。
+少了就报出来，不会静默返回一张被切过的图：
+
+```
+SIZE|requested=2560x1528|actual=2560x1528|dpi=144|target_awareness=2|status=full|dst=0,0
+```
+
+`status` 不是 `full` 时还会打一行 `TRUNCATED|visible=...|window=...|reason=...`，PNG 照样写出，
+但退出码是 `3`。
 
 ## 工作原理，以及唯一重要的那个决定
 
