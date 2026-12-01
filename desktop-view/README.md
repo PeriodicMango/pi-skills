@@ -20,7 +20,7 @@ $ winshot.sh shot "Widget.ini" widget.png
 MATCHCOUNT|1
 CHOSEN|5117558|...\Skins\Widget\Widget.ini
 PRINTWINDOW|True
-SIZE|739x1003|dst=0,0
+SIZE|requested=739x1003|actual=739x1003|dpi=96|target_awareness=0|status=full|dst=0,0
 wrote widget.png (20819 bytes)
 ```
 
@@ -86,16 +86,32 @@ are welcome.
 ## Usage
 
 ```
-winshot.sh list                                     # open windows, text only
-winshot.sh screen                                   # monitors + DPI awareness of the querying process
-winshot.sh shot <title-substring> [out.png] [pad]   # capture one window
+winshot.sh list                                              # open windows, text only
+winshot.sh screen                                            # monitors, DPI, coordinate space
+winshot.sh shot <title-substring> [out.png] [pad] [--virtualized]   # capture one window
 ```
 
-Exit codes: `0` ok, `1` configuration/usage problem, `2` the capture failed at the far end.
+Exit codes: `0` full image, `1` configuration/usage problem, `2` the capture failed at the
+far end, `3` partial image.
 
-Run `screen` before comparing coordinates that came from two different programs. A
-DPI-unaware process sees a virtualized coordinate space and a per-monitor-aware one sees
-physical pixels, so identical windows produce different numbers depending on who is asking.
+Run `screen` before comparing coordinates that came from two different programs. The
+capture process makes itself per-monitor DPI aware, so `list`, `RECT` and `SIZE` are all in
+physical pixels and a scaled display no longer clips the image. `--virtualized` opts back
+into the DPI-unaware space for targets whose numbers must match another unaware program
+(Rainmeter skin geometry); do not use it on a DPI-aware app, which is what used to clip.
+
+The image size is measured, not assumed: the bitmap is allocated 64 px larger than the
+window and pre-filled with a sentinel colour, the painted extent is measured after
+`PrintWindow`, and a bitmap that turned out too small is doubled and retried. The result is
+cropped to the DWM visible frame and checked against it. A shortfall is reported, never
+silently returned:
+
+```
+SIZE|requested=2560x1528|actual=2560x1528|dpi=144|target_awareness=2|status=full|dst=0,0
+```
+
+When `status` is not `full` the run also prints a `TRUNCATED|visible=...|window=...|reason=...`
+line, still writes the PNG, and exits `3`.
 
 ## How it works, and the one decision that matters
 
